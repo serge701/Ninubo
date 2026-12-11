@@ -51,7 +51,18 @@ $groups = array_filter($groups);
             <div class="fw-medium"><?= e($p['name']) ?> <?php if (!(int)$p['is_active']): ?><span class="badge bg-secondary-lt">Inactive</span><?php endif; ?></div>
             <?php if ($p['description']): ?><div class="small text-secondary crm-clamp-2" title="<?= e($p['description']) ?>"><?= e($p['description']) ?></div><?php endif; ?>
           </td>
-          <td class="text-end text-nowrap fw-medium"><?= e(Package::priceLabel($p)) ?><div class="small text-secondary fw-normal"><?= e(Package::BILLING[$p['billing']]) ?></div></td>
+          <td class="text-end text-nowrap fw-medium">
+            <?php if ($pct = Package::activeDiscount($p)):
+              $net = ['price' => Package::netPrice($p), 'price_max' => $p['price_max'] === null ? null : round((float)$p['price_max'] * (1 - $pct / 100), 2)] + $p; ?>
+              <div class="small text-secondary fw-normal"><del><?= e(Package::priceLabel($p)) ?></del></div>
+              <?= e(Package::priceLabel($net)) ?> <span class="badge bg-green-lt">−<?= e(Package::pctText($pct)) ?>%</span>
+              <div class="small text-green fw-normal"><?= e(trim((string)$p['discount_label']) !== '' ? $p['discount_label'] : 'Discount') ?><?= $p['discount_until'] ? ' · until ' . e(fmt_date($p['discount_until'])) : '' ?></div>
+            <?php else: ?>
+              <?= e(Package::priceLabel($p)) ?>
+              <?php if (Package::discountExpired($p)): ?><div class="small text-secondary fw-normal">Discount ended <?= e(fmt_date($p['discount_until'])) ?></div><?php endif; ?>
+            <?php endif; ?>
+            <div class="small text-secondary fw-normal"><?= e(Package::BILLING[$p['billing']]) ?></div>
+          </td>
           <?php if ($admin): ?>
           <td class="text-end text-nowrap small">
             <?php if ($p['internal_cost'] !== null): ?>
@@ -74,5 +85,6 @@ $groups = array_filter($groups);
 <p class="small text-secondary">
   Prices in USD before sales tax (rate <?= e(Settings::get('sales_tax_rate')) ?>%, Business settings).
   "From" and range prices are suggestions — the final amount is set on each invoice.
-  <?php if ($admin): ?>Production cost and margin are visible to administrators only.<?php endif; ?>
+  Discounts come off each invoice line before sales tax and stay on every period of a monthly or yearly service.
+  <?php if ($admin): ?>Production cost and margin (on the discounted price) are visible to administrators only.<?php endif; ?>
 </p>

@@ -39,13 +39,31 @@ final class Subscription
         );
     }
 
-    /** Monthly recurring revenue (yearly items counted as 1/12). */
+    /** Monthly recurring revenue after discounts (yearly items counted as 1/12). */
     public static function mrr(): float
     {
         return (float)Database::value(
-            "SELECT COALESCE(SUM(CASE billing WHEN 'monthly' THEN unit_price ELSE unit_price / 12 END), 0)
+            "SELECT COALESCE(SUM(unit_price * (1 - discount_pct / 100) / CASE billing WHEN 'monthly' THEN 1 ELSE 12 END), 0)
              FROM client_subscriptions WHERE status = 'active'"
         );
+    }
+
+    /** Price per period after the service's discount. */
+    public static function netPrice(array $sub): float
+    {
+        return round((float)$sub['unit_price'] * (1 - (float)($sub['discount_pct'] ?? 0) / 100), 2);
+    }
+
+    /** "$59.00 / month", or "$53.10 / month (10% off — Holiday promo)" when discounted. */
+    public static function priceText(array $sub, bool $short = false): string
+    {
+        $per = $sub['billing'] === 'yearly' ? ($short ? '/yr' : ' / year') : ($short ? '/mo' : ' / month');
+        $text = money(self::netPrice($sub)) . $per;
+        if ((float)($sub['discount_pct'] ?? 0) > 0) {
+            $text .= ' (' . Package::pctText($sub['discount_pct']) . '% off'
+                . (trim((string)$sub['discount_label']) !== '' ? ' — ' . $sub['discount_label'] : '') . ')';
+        }
+        return $text;
     }
 
     public static function addPeriod(string $date, string $billing): string
@@ -94,6 +112,9 @@ final class Subscription
                     'description' => $pkg ? $pkg['name'] : preg_replace('/\s*\(first (month|year)\)$/i', '', $item['description']),
                     'details' => $pkg ? $pkg['description'] : $item['details'],
                     'unit_price' => $item['unit_price'],
+                    // The discount given on the first period applies to every period after it.
+                    'discount_pct' => $item['discount_pct'],
+                    'discount_label' => $item['discount_label'],
                     'billing' => $item['billing'],
                     'tax_type' => $item['tax_type'],
                     'start_date' => $issueDate,
@@ -230,6 +251,8 @@ final class Subscription
             'details' => self::periodLabel($sub['next_invoice_date'], $sub['billing']),
             'quantity' => 1,
             'unit_price' => (float)$sub['unit_price'],
+            'discount_pct' => (float)$sub['discount_pct'],
+            'discount_label' => (float)$sub['discount_pct'] > 0 ? (string)$sub['discount_label'] : '',
             'billing' => $sub['billing'],
             'tax_type' => $sub['tax_type'],
         ];

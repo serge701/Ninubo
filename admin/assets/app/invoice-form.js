@@ -45,6 +45,18 @@
     field(row, 'quantity').value = data.quantity || 1;
     field(row, 'unit_price').value = (data.unitPrice || 0).toFixed(2);
 
+    // Discount: pre-filled from the catalog; sales users can lower it, only admins can go above the allowed %.
+    var disc = field(row, 'discount_pct');
+    var maxDisc = data.maxDiscount || 0;
+    disc.value = data.discountPct ? String(data.discountPct) : '0';
+    if (!cfg.isAdmin) {
+      disc.max = String(Math.max(maxDisc, data.discountPct || 0));
+      if (maxDisc <= 0 && !data.discountPct) disc.readOnly = true;
+      var hint = row.querySelector('[data-discount-hint]');
+      hint.textContent = maxDisc > 0 ? 'max ' + maxDisc + '%' : '';
+      if (disc.readOnly) disc.title = 'Only an administrator can add a discount here.';
+    }
+
     row.querySelector('[data-billing-badge]').textContent = BILLING[field(row, 'billing').value];
     var taxSelect = row.querySelector('[data-tax-select]');
     var taxLabel = row.querySelector('[data-tax-label]');
@@ -80,6 +92,8 @@
       details: pkg.description,
       quantity: 1,
       unitPrice: pkg.price,
+      discountPct: pkg.discount,
+      maxDiscount: pkg.discount,
       billing: pkg.billing,
       taxType: pkg.taxType
     };
@@ -112,7 +126,7 @@
   }
 
   function recalc() {
-    var subtotal = 0, taxable = 0, hasOneTime = false;
+    var subtotal = 0, discountTotal = 0, taxable = 0, hasOneTime = false;
     Array.prototype.forEach.call(tbody.querySelectorAll('.crm-line'), function (row, i) {
       // Name the inputs in order so the server receives items[0][...], items[1][...]
       Array.prototype.forEach.call(row.querySelectorAll('[data-f]'), function (input) {
@@ -120,9 +134,14 @@
       });
       var qty = parseFloat(field(row, 'quantity').value) || 0;
       var price = parseFloat(field(row, 'unit_price').value) || 0;
-      var line = Math.round(qty * price * 100) / 100;
+      var pct = Math.min(100, Math.max(0, parseFloat(field(row, 'discount_pct').value) || 0));
+      var gross = Math.round(qty * price * 100) / 100;
+      var discount = Math.round(gross * pct) / 100;
+      var line = Math.round((gross - discount) * 100) / 100;
       row.querySelector('[data-amount]').textContent = money(line);
-      subtotal += line;
+      row.querySelector('[data-discount-amount]').textContent = discount > 0 ? '− ' + money(discount) : '';
+      subtotal += gross;
+      discountTotal += discount;
       if (field(row, 'billing').value === 'one_time') hasOneTime = true;
       if (!cfg.taxExempt) {
         var t = field(row, 'tax_type').value;
@@ -131,9 +150,13 @@
     });
     taxable = Math.round(taxable * 100) / 100;
     var tax = Math.round(taxable * cfg.taxRate) / 100;
-    var total = Math.round((subtotal + tax) * 100) / 100;
+    subtotal = Math.round(subtotal * 100) / 100;
+    discountTotal = Math.round(discountTotal * 100) / 100;
+    var total = Math.round((subtotal - discountTotal + tax) * 100) / 100;
 
     document.getElementById('t-subtotal').textContent = money(subtotal);
+    document.getElementById('t-discount').textContent = '− ' + money(discountTotal);
+    document.getElementById('t-discount-row').hidden = discountTotal <= 0;
     document.getElementById('t-taxable').textContent = money(taxable);
     document.getElementById('t-rate').textContent = cfg.taxExempt ? '0 — exempt' : cfg.taxRate;
     document.getElementById('t-tax').textContent = money(tax);
@@ -168,7 +191,7 @@
     if (e.target === termsSelect) { termsTouched = true; recalc(); }
   });
   form.addEventListener('input', function (e) {
-    if (e.target.matches('[data-f="quantity"], [data-f="unit_price"]')) recalc();
+    if (e.target.matches('[data-f="quantity"], [data-f="unit_price"], [data-f="discount_pct"]')) recalc();
   });
 
   document.getElementById('add-catalog').addEventListener('change', function (e) {
@@ -180,7 +203,7 @@
     e.target.value = '';
   });
   document.getElementById('add-custom').addEventListener('click', function () {
-    var row = addLine({ description: '', quantity: 1, unitPrice: 0, billing: 'one_time', taxType: 'data_processing' });
+    var row = addLine({ description: '', quantity: 1, unitPrice: 0, discountPct: 0, maxDiscount: 0, billing: 'one_time', taxType: 'data_processing' });
     recalc();
     field(row, 'description').focus();
   });

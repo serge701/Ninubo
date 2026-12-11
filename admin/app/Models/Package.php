@@ -89,6 +89,9 @@ final class Package
             'price_type' => $priceType,
             'price_max' => $priceType === 'range' ? $money($in['price_max'] ?? '', true) : null,
             'internal_cost' => $money($in['internal_cost'] ?? '', true),
+            'discount_pct' => self::pct($in['discount_pct'] ?? ''),
+            'discount_label' => mb_substr(trim((string)($in['discount_label'] ?? '')), 0, 60),
+            'discount_until' => self::validDate((string)($in['discount_until'] ?? '')) ? (string)$in['discount_until'] : null,
             'billing' => isset(self::BILLING[$in['billing'] ?? '']) ? $in['billing'] : 'one_time',
             'tax_type' => array_key_exists($in['tax_type'] ?? '', self::taxTypes()) ? $in['tax_type'] : 'data_processing',
             'brief_profile' => isset(ninubo_brief_profiles()[$profile]) ? $profile : null,
@@ -109,6 +112,9 @@ final class Package
         if ($data['price_type'] === 'range' && ($data['price_max'] === null || $data['price_max'] <= $data['price'])) {
             $errors['price_max'] = 'Enter a maximum higher than the starting price.';
         }
+        if ($data['discount_pct'] < 0 || $data['discount_pct'] > 100) {
+            $errors['discount_pct'] = 'Enter a discount between 0 and 100%.';
+        }
         if ($data['internal_cost'] !== null && $data['internal_cost'] < 0) {
             $errors['internal_cost'] = 'Enter a valid amount or leave it blank.';
         }
@@ -127,13 +133,78 @@ final class Package
         };
     }
 
-    /** Commercial margin over the internal production cost, or null when no cost is set. */
+    /** Commercial margin over the internal production cost (on the discounted price), or null when no cost is set. */
     public static function margin(array $p): ?array
     {
-        if ($p['internal_cost'] === null || (float)$p['price'] <= 0) {
+        $price = self::netPrice($p);
+        if ($p['internal_cost'] === null || $price <= 0) {
             return null;
         }
-        $amount = (float)$p['price'] - (float)$p['internal_cost'];
-        return ['amount' => $amount, 'pct' => $amount / (float)$p['price'] * 100];
+        $amount = $price - (float)$p['internal_cost'];
+        return ['amount' => $amount, 'pct' => $amount / $price * 100];
+    }
+
+    // ---------------------------------------------------------------- discounts
+
+    /** The catalog discount (%) that applies to a new invoice on $date: 0 when none or expired. */
+    public static function activeDiscount(array $p, ?string $date = null): float
+    {
+        $pct = (float)($p['discount_pct'] ?? 0);
+        if ($pct <= 0) {
+            return 0.0;
+        }
+        $until = $p['discount_until'] ?? null;
+        return ($until === null || $until === '' || $until >= ($date ?? date('Y-m-d'))) ? $pct : 0.0;
+    }
+
+    /** Whether the item has a discount set whose "valid until" date has passed. */
+    public static function discountExpired(array $p): bool
+    {
+        return (float)($p['discount_pct'] ?? 0) > 0 && self::activeDiscount($p) <= 0;
+    }
+
+    /** Price after the active discount. */
+    public static function netPrice(array $p): float
+    {
+        return round((float)$p['price'] * (1 - self::activeDiscount($p) / 100), 2);
+    }
+
+    /** "10% off" or "Holiday promo — 10% off" (+ " · until Dec 31, 2026"); '' when no active discount. */
+    public static function discountLabel(array $p, bool $withDate = false): string
+    {
+        $pct = self::activeDiscount($p);
+        if ($pct <= 0) {
+            return '';
+        }
+        $text = self::pctText($pct) . '% off';
+        if (trim((string)($p['discount_label'] ?? '')) !== '') {
+            $text = $p['discount_label'] . ' — ' . $text;
+        }
+        if ($withDate && !empty($p['discount_until'])) {
+            $text .= ' · until ' . fmt_date($p['discount_until']);
+        }
+        return $text;
+    }
+
+    /** 10 -> "10", 12.5 -> "12.5". */
+    public static function pctText(float|string $pct): string
+    {
+        return rtrim(rtrim(number_format((float)$pct, 2, '.', ''), '0'), '.');
+    }
+
+    /** Parses a percentage input: '' -> 0, invalid -> -1 (fails validation). */
+    public static function pct(mixed $v): float
+    {
+        $v = str_replace(['%', ',', ' '], '', (string)$v);
+        if ($v === '') {
+            return 0.0;
+        }
+        return is_numeric($v) ? round((float)$v, 2) : -1.0;
+    }
+
+    private static function validDate(string $v): bool
+    {
+        $d = \DateTime::createFromFormat('Y-m-d', $v);
+        return $d !== false && $d->format('Y-m-d') === $v;
     }
 }

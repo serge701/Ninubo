@@ -5,6 +5,7 @@ use Crm\Core\View;
 use Crm\Models\Client;
 use Crm\Models\Invoice;
 use Crm\Models\Package;
+use Crm\Models\Subscription;
 
 $isNew = $invoice === null;
 // After a validation error, re-show exactly what was posted.
@@ -23,17 +24,28 @@ $catalogJs = array_map(fn($p) => [
     'billing' => $p['billing'],
     'taxType' => $p['tax_type'],
     'category' => $p['category'],
+    'discount' => Package::activeDiscount($p),
+    'discountText' => Package::discountLabel($p),
 ], $catalog);
-$itemsJs = array_map(fn($i) => [
-    'packageId' => $i['package_id'] ? (int)$i['package_id'] : null,
-    'subscriptionId' => !empty($i['subscription_id']) ? (int)$i['subscription_id'] : null,
-    'description' => (string)$i['description'],
-    'details' => (string)($i['details'] ?? ''),
-    'quantity' => (float)($i['quantity'] ?? 1),
-    'unitPrice' => (float)str_replace([',', '$'], '', (string)($i['unit_price'] ?? 0)),
-    'billing' => $i['billing'] ?? 'one_time',
-    'taxType' => $i['tax_type'] ?? 'data_processing',
-], $items);
+
+// Largest discount a non-admin may keep on each line (catalog / recurring service / what the draft already had).
+$previous = $isNew ? [] : Invoice::previousDiscounts((int)$invoice['id']);
+$itemsJs = array_map(function (array $i) use ($previous): array {
+    $pkg = !empty($i['package_id']) ? Package::find((int)$i['package_id']) : null;
+    $sub = !empty($i['subscription_id']) ? Subscription::find((int)$i['subscription_id']) : null;
+    return [
+        'packageId' => !empty($i['package_id']) ? (int)$i['package_id'] : null,
+        'subscriptionId' => !empty($i['subscription_id']) ? (int)$i['subscription_id'] : null,
+        'description' => (string)$i['description'],
+        'details' => (string)($i['details'] ?? ''),
+        'quantity' => (float)($i['quantity'] ?? 1),
+        'unitPrice' => (float)str_replace([',', '$'], '', (string)($i['unit_price'] ?? 0)),
+        'discountPct' => max(0.0, Package::pct($i['discount_pct'] ?? '')),
+        'maxDiscount' => max(Invoice::allowedDiscount($pkg, $sub), $previous[Invoice::lineKey($i)] ?? 0.0),
+        'billing' => $i['billing'] ?? 'one_time',
+        'taxType' => $i['tax_type'] ?? 'data_processing',
+    ];
+}, $items);
 
 $websitePackages = array_values(array_filter($catalog, fn($p) => $p['category'] === 'website' && $p['billing'] === 'one_time'));
 $plans = array_values(array_filter($catalog, fn($p) => $p['billing'] === 'monthly'));
@@ -45,6 +57,7 @@ $config = [
     'taxRate' => (float)Settings::get('sales_tax_rate'),
     'taxablePct' => (float)Settings::get('sales_tax_taxable_pct'),
     'taxExempt' => (bool)(int)$client['tax_exempt'],
+    'isAdmin' => is_admin(),
     'terms' => array_map(fn($t) => ['label' => $t[0], 'steps' => array_map(fn($s) => ['label' => $s[0], 'pct' => $s[1]], $t[1])], Invoice::TERMS),
     'termsChosen' => isset(Invoice::TERMS[$header['payment_terms'] ?? '']) && !$isNew,
 ];
@@ -74,6 +87,7 @@ $taxLabels = Package::taxTypes();
               <div class="form-selectgroup-label p-3 h-100">
                 <div class="fw-medium"><?= e($p['name']) ?></div>
                 <div class="small text-secondary"><?= e(Package::priceLabel($p)) ?></div>
+                <?php if ($d = Package::discountLabel($p)): ?><div class="small text-green"><i class="ti ti-discount"></i> <?= e($d) ?></div><?php endif; ?>
               </div>
             </label>
             <?php endforeach; ?>
@@ -96,6 +110,7 @@ $taxLabels = Package::taxTypes();
               <div class="form-selectgroup-label p-3 h-100">
                 <div class="fw-medium"><?= e($p['name']) ?></div>
                 <div class="small text-secondary"><?= e(Package::priceLabel($p)) ?></div>
+                <?php if ($d = Package::discountLabel($p)): ?><div class="small text-green"><i class="ti ti-discount"></i> <?= e($d) ?></div><?php endif; ?>
               </div>
             </label>
             <?php endforeach; ?>
@@ -111,7 +126,7 @@ $taxLabels = Package::taxTypes();
         <div class="table-responsive">
           <table class="table table-vcenter card-table crm-lines">
             <thead>
-              <tr><th>Description</th><th class="text-end">Qty</th><th class="text-end">Price</th><th class="text-end">Amount</th><th></th></tr>
+              <tr><th>Description</th><th class="text-end">Qty</th><th class="text-end">Price</th><th class="text-end">Discount</th><th class="text-end">Amount</th><th></th></tr>
             </thead>
             <tbody id="invoice-lines"></tbody>
           </table>
@@ -121,7 +136,7 @@ $taxLabels = Package::taxTypes();
             <option value="">Add from catalog…</option>
             <?php foreach (['Add-ons & other services' => $others, 'Website packages' => $websitePackages, 'Care plans' => $plans] as $label => $group): if (!$group) continue; ?>
             <optgroup label="<?= e($label) ?>">
-              <?php foreach ($group as $p): ?><option value="<?= (int)$p['id'] ?>"><?= e($p['name'] . ' — ' . Package::priceLabel($p)) ?></option><?php endforeach; ?>
+              <?php foreach ($group as $p): ?><option value="<?= (int)$p['id'] ?>"><?= e($p['name'] . ' — ' . Package::priceLabel($p) . (($d = Package::discountLabel($p)) ? ' (' . $d . ')' : '')) ?></option><?php endforeach; ?>
             </optgroup>
             <?php endforeach; ?>
           </select>
@@ -164,6 +179,7 @@ $taxLabels = Package::taxTypes();
       <div class="card mb-3 crm-totals">
         <div class="card-body">
           <div class="d-flex justify-content-between"><span>Subtotal</span><span id="t-subtotal">$0.00</span></div>
+          <div id="t-discount-row" hidden><div class="d-flex justify-content-between text-green"><span>Discount</span><span id="t-discount">$0.00</span></div></div>
           <div class="d-flex justify-content-between small text-secondary" id="t-taxable-row"><span>Taxable amount</span><span id="t-taxable">$0.00</span></div>
           <div class="d-flex justify-content-between"><span>Sales tax (<span id="t-rate"></span>%)</span><span id="t-tax">$0.00</span></div>
           <hr class="my-2">
@@ -198,7 +214,14 @@ $taxLabels = Package::taxTypes();
     </td>
     <td><input type="number" class="form-control form-control-sm text-end" data-f="quantity" min="0.01" step="0.01" style="width:4.5rem"></td>
     <td><div class="input-group input-group-sm flex-nowrap" style="width:8.5rem"><span class="input-group-text">$</span><input type="number" class="form-control text-end" data-f="unit_price" min="0" step="0.01"></div></td>
-    <td class="text-end fw-medium" data-amount>$0.00</td>
+    <td>
+      <div class="input-group input-group-sm flex-nowrap" style="width:6rem"><input type="number" class="form-control text-end" data-f="discount_pct" min="0" max="100" step="0.01" aria-label="Discount %"><span class="input-group-text">%</span></div>
+      <div class="small text-secondary text-end mt-1" data-discount-hint></div>
+    </td>
+    <td class="text-end">
+      <div class="fw-medium" data-amount>$0.00</div>
+      <div class="small text-green" data-discount-amount></div>
+    </td>
     <td><button type="button" class="btn btn-sm btn-ghost-danger px-2" data-remove title="Remove line"><i class="ti ti-x"></i></button></td>
   </tr>
 </template>

@@ -8,6 +8,7 @@ use Crm\Core\Settings;
 use Crm\Models\Activity;
 use Crm\Models\Client;
 use Crm\Models\Invoice;
+use Crm\Models\Package;
 use Crm\Models\Subscription;
 
 /** Recurring services (care plans, yearly renewals) on a client. */
@@ -46,12 +47,25 @@ final class SubscriptionController extends Controller
         $price = str_replace([',', '$', ' '], '', (string)$this->input('unit_price'));
         $next = (string)$this->input('next_invoice_date');
         $d = \DateTime::createFromFormat('Y-m-d', $next);
+        // Discount: administrators set any %; other users can only lower it.
+        $pct = $this->input('discount_pct', null) === null ? (float)$sub['discount_pct'] : Package::pct($this->input('discount_pct'));
+        $error = null;
         if (!is_numeric($price) || (float)$price < 0 || !$d || $d->format('Y-m-d') !== $next) {
-            \Crm\Core\Session::flash('danger', 'Enter a valid price and next invoice date.');
+            $error = 'Enter a valid price and next invoice date.';
+        } elseif ($pct < 0 || $pct > 100) {
+            $error = 'Enter a discount between 0 and 100%.';
+        } elseif (!is_admin() && $pct > (float)$sub['discount_pct'] + 0.001) {
+            $error = 'Only an administrator can raise the discount (now ' . Package::pctText($sub['discount_pct']) . '%).';
+        }
+        if ($error) {
+            \Crm\Core\Session::flash('danger', $error);
             $this->redirect('/clients/' . $sub['client_id'] . '#recurring');
         }
-        Subscription::update((int)$sub['id'], ['unit_price' => round((float)$price, 2), 'next_invoice_date' => $next]);
-        Activity::log((int)$sub['client_id'], (int)$this->user()['id'], '"' . $sub['description'] . '" updated: ' . money($price) . ', next invoice ' . fmt_date($next) . '.');
+        $data = ['unit_price' => round((float)$price, 2), 'discount_pct' => $pct, 'next_invoice_date' => $next];
+        Subscription::update((int)$sub['id'], $data);
+        $discountNote = abs($pct - (float)$sub['discount_pct']) > 0.001
+            ? ', discount ' . Package::pctText($sub['discount_pct']) . '% → ' . Package::pctText($pct) . '%' : '';
+        Activity::log((int)$sub['client_id'], (int)$this->user()['id'], '"' . $sub['description'] . '" updated: ' . money($price) . $discountNote . ', next invoice ' . fmt_date($next) . '.');
         $this->success('Recurring service updated.');
         $this->redirect('/clients/' . $sub['client_id'] . '#recurring');
     }

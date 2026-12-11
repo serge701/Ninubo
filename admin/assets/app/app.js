@@ -190,3 +190,46 @@
     if (input.value) applyMask(input);
   });
 })();
+
+(function () {
+  'use strict';
+
+  // Numbers only in every <input type="number"> of the CRM (prices, quantities, discounts).
+  // Browsers accept "e", "+" and "-" (scientific notation) and Firefox accepts any letter; block them.
+  // A minus sign is only allowed where the field accepts negatives (no min, or a negative min).
+  function allowed(input) {
+    var neg = input.min === '' || parseFloat(input.min) < 0;
+    var dec = input.step === '' || input.step === 'any' || String(input.step).indexOf('.') !== -1;
+    return new RegExp('^[0-9' + (dec ? '.' : '') + (neg ? '\\-' : '') + ']*$');
+  }
+
+  function isNumberInput(el) {
+    return el && el.tagName === 'INPUT' && el.type === 'number';
+  }
+
+  // Typing, pasting and dropping text all go through beforeinput.
+  document.addEventListener('beforeinput', function (e) {
+    if (!isNumberInput(e.target) || e.data == null) return;
+    if (!allowed(e.target).test(e.data)) e.preventDefault();
+  });
+
+  // Fallback for browsers without beforeinput on number fields.
+  document.addEventListener('keydown', function (e) {
+    if (!isNumberInput(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (!allowed(e.target).test(e.key)) e.preventDefault();
+  });
+
+  // Pasted text like "$1,250.00" or "10%": keep only the number.
+  document.addEventListener('paste', function (e) {
+    var input = e.target;
+    if (!isNumberInput(input) || !e.clipboardData) return;
+    var text = e.clipboardData.getData('text');
+    var clean = text.replace(/[^0-9.\-]/g, '');
+    if (clean === text) return;
+    e.preventDefault();
+    if (clean !== '' && !isNaN(parseFloat(clean))) {
+      input.value = clean;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+})();

@@ -135,7 +135,10 @@ final class Contract
             return [
                 'name' => $p['name'] ?? preg_replace('/\s*\(first month\)$/i', '', $i['description']),
                 'description' => $p['description'] ?? $i['details'],
-                'price' => (float)$i['unit_price'],
+                // The discount on the first month stays on every month (it is copied to the recurring service).
+                'price' => round((float)$i['unit_price'] * (1 - (float)$i['discount_pct'] / 100), 2),
+                'list_price' => (float)$i['unit_price'],
+                'discount_pct' => (float)$i['discount_pct'],
             ];
         }, $plans);
 

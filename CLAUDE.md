@@ -30,6 +30,12 @@ Two parts in one PHP repo (XAMPP locally at `http://localhost/ninubo`, `NINUBO_B
   created/started/submitted/reopened (the public `brief.php` logs those too). Keep doing this for invoices/contracts.
 - Catalog (`packages`): price, billing (one-time/monthly/yearly), `tax_type` (data_processing = taxed on the taxable %
   setting, taxable = 100%, exempt) and `brief_profile`. Items already used can't be deleted, only deactivated.
+- Discounts (%): set per catalog item (`discount_pct`, optional `discount_label` promo name and `discount_until`;
+  `Package::activeDiscount()` decides if it applies). Copied to each invoice line (snapshot `discount_pct/label/amount`,
+  invoice `discount_total`), taken off **before** sales tax; `subtotal` is before discounts,
+  total = subtotal − discount_total + tax. Admins may give any %; sales users at most the line's allowed %
+  (`Invoice::allowedDiscount()` — catalog / recurring service / what the draft already had), never on custom lines.
+  A discounted monthly/yearly line copies its % to the recurring service, so **every period keeps the discount**.
 - Invoices (`Models\Invoice`): draft (editable, no number) → issue (number from Settings `invoice_next_number`,
   locked with FOR UPDATE; bill-to snapshot) → partial / paid from payments. Overdue is computed, never stored.
   Tax: `Invoice::computeTotals()` is the single formula (the form's JS only previews it). Totals, tax rate and

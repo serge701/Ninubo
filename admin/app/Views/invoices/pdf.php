@@ -19,6 +19,7 @@ $businessLines = array_filter([
 $taxPct = rtrim(rtrim(number_format((float)$inv['tax_rate'], 3, '.', ''), '0'), '.');
 $billingTag = ['monthly' => 'Monthly', 'yearly' => 'Yearly'];
 $fmtQty = fn($q) => rtrim(rtrim(number_format((float)$q, 2, '.', ''), '0'), '.');
+$hasDiscount = (float)$inv['discount_total'] > 0;
 ?>
 <!doctype html>
 <html lang="en">
@@ -59,6 +60,7 @@ $fmtQty = fn($q) => rtrim(rtrim(number_format((float)$q, 2, '.', ''), '0'), '.')
   .sched .amt { text-align: right; white-space: nowrap; width: 90px; }
   .sched .st { text-align: right; width: 70px; font-size: 8.5px; }
   .paid { color: #15803d; font-weight: bold; }
+  .discount { color: #15803d; }
   .watermark { position: fixed; top: 300px; left: 80px; width: 560px; text-align: center; font-size: 110px; font-weight: bold;
                color: <?= $watermark === 'PAID' ? '#16a34a' : '#9ca3af' ?>; opacity: .12; transform: rotate(-30deg); }
   .footer { position: fixed; bottom: -40px; left: 0; right: 0; text-align: center; font-size: 8px; color: #9ca3af; }
@@ -103,7 +105,7 @@ $fmtQty = fn($q) => rtrim(rtrim(number_format((float)$q, 2, '.', ''), '0'), '.')
 
 <table class="items">
   <thead>
-    <tr><th>Description</th><th class="num" style="width:40px">Qty</th><th class="num" style="width:80px">Price</th><th class="num" style="width:90px">Amount</th></tr>
+    <tr><th>Description</th><th class="num" style="width:40px">Qty</th><th class="num" style="width:80px">Price</th><?php if ($hasDiscount): ?><th class="num" style="width:90px">Discount</th><?php endif; ?><th class="num" style="width:90px">Amount</th></tr>
   </thead>
   <tbody>
   <?php foreach ($items as $item): ?>
@@ -114,6 +116,9 @@ $fmtQty = fn($q) => rtrim(rtrim(number_format((float)$q, 2, '.', ''), '0'), '.')
       </td>
       <td class="num"><?= e($fmtQty($item['quantity'])) ?></td>
       <td class="num"><?= e(money($item['unit_price'])) ?></td>
+      <?php if ($hasDiscount): ?>
+      <td class="num"><?php if ((float)$item['discount_amount'] > 0): ?><span class="discount">− <?= e(money($item['discount_amount'])) ?></span><div class="details"><?= e(Invoice::discountText($item)) ?></div><?php endif; ?></td>
+      <?php endif; ?>
       <td class="num"><?= e(money($item['line_total'])) ?></td>
     </tr>
   <?php endforeach; ?>
@@ -122,10 +127,13 @@ $fmtQty = fn($q) => rtrim(rtrim(number_format((float)$q, 2, '.', ''), '0'), '.')
 
 <table class="totals">
   <tr><td class="k">Subtotal</td><td class="v"><?= e(money($inv['subtotal'])) ?></td></tr>
+  <?php if ($hasDiscount): ?>
+  <tr><td class="k">Discount</td><td class="v discount">− <?= e(money($inv['discount_total'])) ?></td></tr>
+  <?php endif; ?>
   <?php if ((int)$inv['tax_exempt']): ?>
   <tr><td class="k">Sales tax (tax-exempt customer)</td><td class="v"><?= e(money(0)) ?></td></tr>
   <?php else: ?>
-  <tr><td class="k small">Taxable amount<?= (float)$inv['taxable_amount'] < (float)$inv['subtotal'] ? ' (data processing services are taxed on ' . e(rtrim(rtrim(number_format((float)$inv['taxable_pct'], 2, '.', ''), '0'), '.')) . '% of the charge)' : '' ?></td><td class="v small"><?= e(money($inv['taxable_amount'])) ?></td></tr>
+  <tr><td class="k small">Taxable amount<?= (float)$inv['taxable_amount'] < (float)$inv['subtotal'] - (float)$inv['discount_total'] - 0.005 ? ' (data processing services are taxed on ' . e(rtrim(rtrim(number_format((float)$inv['taxable_pct'], 2, '.', ''), '0'), '.')) . '% of the charge)' : '' ?></td><td class="v small"><?= e(money($inv['taxable_amount'])) ?></td></tr>
   <tr><td class="k">Texas sales tax (<?= e($taxPct) ?>%)</td><td class="v"><?= e(money($inv['tax_amount'])) ?></td></tr>
   <?php endif; ?>
   <tr class="grand"><td class="k" style="color:#0c4a6e">Total</td><td class="v"><?= e(money($inv['total'])) ?></td></tr>

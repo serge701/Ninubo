@@ -160,17 +160,24 @@ final class Invoice
     /**
      * Texas sales tax: data_processing lines are taxed on the taxable portion (80%), taxable lines on 100%,
      * exempt lines not at all; a tax-exempt client pays no tax.
-     * @param list<array{quantity:float, unit_price:float, tax_type:string}> $items
-     * @return array{subtotal:float, taxable_amount:float, tax_amount:float, total:float, items:array}
+     * Discounts: each line's discount_pct comes off its amount before tax (a seller's discount lowers the taxable
+     * price — confirm with the CPA). subtotal is before discounts; total = subtotal - discount_total + tax.
+     * @param list<array{quantity:float, unit_price:float, discount_pct?:float, tax_type:string}> $items
+     * @return array{subtotal:float, discount_total:float, taxable_amount:float, tax_amount:float, total:float, items:array}
      */
     public static function computeTotals(array $items, bool $taxExempt, float $taxRate, float $taxablePct): array
     {
         $subtotal = 0.0;
+        $discountTotal = 0.0;
         $taxable = 0.0;
         foreach ($items as $k => $item) {
-            $line = round((float)$item['quantity'] * (float)$item['unit_price'], 2);
+            $gross = round((float)$item['quantity'] * (float)$item['unit_price'], 2);
+            $discount = round($gross * (float)($item['discount_pct'] ?? 0) / 100, 2);
+            $line = round($gross - $discount, 2);
+            $items[$k]['discount_amount'] = $discount;
             $items[$k]['line_total'] = $line;
-            $subtotal += $line;
+            $subtotal += $gross;
+            $discountTotal += $discount;
             if (!$taxExempt) {
                 $taxable += match ($item['tax_type']) {
                     'data_processing' => $line * $taxablePct / 100,
@@ -181,11 +188,14 @@ final class Invoice
         }
         $taxable = round($taxable, 2);
         $tax = round($taxable * $taxRate / 100, 2);
+        $subtotal = round($subtotal, 2);
+        $discountTotal = round($discountTotal, 2);
         return [
-            'subtotal' => round($subtotal, 2),
+            'subtotal' => $subtotal,
+            'discount_total' => $discountTotal,
             'taxable_amount' => $taxable,
             'tax_amount' => $tax,
-            'total' => round($subtotal + $tax, 2),
+            'total' => round($subtotal - $discountTotal + $tax, 2),
             'items' => $items,
         ];
     }
@@ -194,12 +204,16 @@ final class Invoice
 
     /**
      * Cleans posted line items. Catalog lines keep the catalog's billing and tax treatment.
+     * Discounts: administrators may give any %; other users at most the line's allowed discount — the catalog's
+     * active discount, the recurring service's discount, or what the draft already had (see allowedDiscount()).
+     * @param array<string, float> $previous allowed discounts already on the draft being edited (key: lineKey())
      * @return array{items: array, errors: array}
      */
-    public static function itemsFromInput(array $rows): array
+    public static function itemsFromInput(array $rows, bool $isAdmin = true, array $previous = []): array
     {
         $items = [];
         $errors = [];
+        $subs = [];
         foreach (array_values($rows) as $i => $row) {
             $description = trim((string)($row['description'] ?? ''));
             $price = str_replace([',', '$', ' '], '', (string)($row['unit_price'] ?? ''));
@@ -228,12 +242,56 @@ final class Invoice
             if ($item['unit_price'] < 0) {
                 $errors[] = "Line {$n}: enter a valid price.";
             }
+
+            // Discount: the % typed on the line; its name comes from the recurring service or the catalog item.
+            $sub = null;
+            if ($item['subscription_id']) {
+                $sub = $subs[$item['subscription_id']] ??= Subscription::find($item['subscription_id']);
+            }
+            $pct = Package::pct($row['discount_pct'] ?? '');
+            $allowed = max(self::allowedDiscount($package, $sub), $previous[self::lineKey($item)] ?? 0.0);
+            if ($pct < 0 || $pct > 100) {
+                $errors[] = "Line {$n}: enter a discount between 0 and 100%.";
+            } elseif (!$isAdmin && $pct > $allowed + 0.001) {
+                $errors[] = "Line {$n}: the largest discount you can give on \"{$item['description']}\" is "
+                    . Package::pctText($allowed) . '%. Ask an administrator for a bigger one.';
+            }
+            $item['discount_pct'] = max(0.0, min(100.0, $pct));
+            $label = $sub ? (string)$sub['discount_label'] : ($package ? (string)$package['discount_label'] : '');
+            $item['discount_label'] = $item['discount_pct'] > 0 ? $label : '';
             $items[] = $item;
         }
         if (!$items) {
             $errors[] = 'Add at least one line to the invoice.';
         }
         return ['items' => $items, 'errors' => $errors];
+    }
+
+    /** Discount a non-admin may give on a line: the recurring service's, else the catalog's active one, else 0. */
+    public static function allowedDiscount(?array $package, ?array $subscription): float
+    {
+        if ($subscription) {
+            return (float)$subscription['discount_pct'];
+        }
+        return $package ? Package::activeDiscount($package) : 0.0;
+    }
+
+    /** Identifies a line across saves of the same draft: its recurring service, else its catalog item. */
+    public static function lineKey(array $item): string
+    {
+        return !empty($item['subscription_id']) ? 's' . (int)$item['subscription_id']
+            : (!empty($item['package_id']) ? 'p' . (int)$item['package_id'] : 'custom');
+    }
+
+    /** Highest discount per line key already on a draft (so editing it again doesn't trip the limit). */
+    public static function previousDiscounts(int $invoiceId): array
+    {
+        $out = [];
+        foreach (self::items($invoiceId) as $item) {
+            $key = self::lineKey($item);
+            $out[$key] = max($out[$key] ?? 0.0, (float)$item['discount_pct']);
+        }
+        return $out;
     }
 
     /** Creates or updates a draft with its items. Returns the invoice id. */
@@ -252,6 +310,7 @@ final class Invoice
             'notes' => $header['notes'],
             'internal_notes' => $header['internal_notes'],
             'subtotal' => $totals['subtotal'],
+            'discount_total' => $totals['discount_total'],
             'taxable_amount' => $totals['taxable_amount'],
             'tax_rate' => $taxRate,
             'taxable_pct' => $taxablePct,
@@ -314,6 +373,7 @@ final class Invoice
 
             $items = self::items((int)$inv['id']);
             $log = array_merge(
+                self::discountLog($number, $items),
                 Subscription::scheduleFromInvoice($inv, $items, $userId),
                 Brief::createFromInvoice($inv, $number, $items, $userId)
             );
@@ -323,6 +383,26 @@ final class Invoice
             throw $e;
         }
         return [$number, $log];
+    }
+
+    /** "Discounts on invoice INV-1001: Business Website 10% (Holiday promo) −$82.50." @return string[] */
+    private static function discountLog(string $number, array $items): array
+    {
+        $parts = [];
+        foreach ($items as $item) {
+            if ((float)$item['discount_amount'] > 0) {
+                $parts[] = $item['description'] . ' ' . Package::pctText($item['discount_pct']) . '%'
+                    . ($item['discount_label'] !== '' ? ' (' . $item['discount_label'] . ')' : '')
+                    . ' −' . money($item['discount_amount']);
+            }
+        }
+        return $parts ? ["Discounts on invoice {$number}: " . implode('; ', $parts) . '.'] : [];
+    }
+
+    /** "Holiday promo (10%)" or "Discount (10%)" — how a line's discount is printed. */
+    public static function discountText(array $item): string
+    {
+        return ($item['discount_label'] !== '' ? $item['discount_label'] : 'Discount') . ' (' . Package::pctText($item['discount_pct']) . '%)';
     }
 
     public static function billTo(array $client): string

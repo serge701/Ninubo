@@ -289,7 +289,7 @@ $seq = ['var(--seq-1)', 'var(--seq-2)', 'var(--seq-3)', 'var(--seq-4)'];
           <div class="d-flex justify-content-between gap-2">
             <div>
               <div class="fw-medium"><?= e(Client::displayName($r)) ?></div>
-              <div class="small text-secondary"><?= e($r['description']) ?> · <?= e(money($r['unit_price'])) ?>/<?= $r['billing'] === 'yearly' ? 'yr' : 'mo' ?></div>
+              <div class="small text-secondary"><?= e($r['description']) ?> · <?= e(\Crm\Models\Subscription::priceText($r, true)) ?></div>
             </div>
             <div class="small text-nowrap <?= $late ? 'text-red fw-medium' : 'text-secondary' ?>"><?= $late ? '<i class="ti ti-alert-triangle"></i> Late since ' : 'Due ' ?><?= e(fmt_date($r['next_invoice_date'])) ?></div>
           </div>

@@ -128,7 +128,8 @@ $sec = function (string $title) use (&$n): string { $n++; return '<h2>' . $n . '
   <?= $sec('Monthly Care Plan') ?>
   <?php foreach ($plans as $plan): ?>
   <p>
-    The Client subscribes to the <strong><?= e($plan['name']) ?></strong> plan for <strong><?= e(money($plan['price'])) ?> per month</strong>
+    The Client subscribes to the <strong><?= e($plan['name']) ?></strong> plan for <strong><?= e(money($plan['price'])) ?> per month</strong><?php if ($plan['discount_pct'] > 0): ?>
+    (regular price <?= e(money($plan['list_price'])) ?> per month, less a <?= e(\Crm\Models\Package::pctText($plan['discount_pct'])) ?>% discount that applies to every month)<?php endif; ?>
     plus applicable sales tax: <?= e($plan['description']) ?>
   </p>
   <?php endforeach; ?>

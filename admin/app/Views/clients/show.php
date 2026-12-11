@@ -5,6 +5,7 @@ use Crm\Models\Brief;
 use Crm\Models\Client;
 use Crm\Models\Contract;
 use Crm\Models\Invoice;
+use Crm\Models\Package;
 use Crm\Models\Subscription;
 
 $id = (int)$client['id'];
@@ -163,7 +164,7 @@ $openTasks = array_filter($activities, fn($a) => $a['type'] === 'task' && $a['do
             <div class="col">
               <div class="fw-medium"><?= e($sub['description']) ?> <?php if (!$active): ?><span class="badge bg-secondary-lt">Cancelled</span><?php endif; ?></div>
               <div class="small text-secondary">
-                <?= e(money($sub['unit_price'])) ?> / <?= $sub['billing'] === 'yearly' ? 'year' : 'month' ?>
+                <?= e(Subscription::priceText($sub)) ?>
                 <?php if ($active): ?> · next invoice <span class="<?= $late ? 'text-red fw-medium' : '' ?>"><?= e(fmt_date($sub['next_invoice_date'])) ?></span><?php endif; ?>
                 <?php if ((float)$sub['unit_price'] <= 0 && $active): ?> · <span class="text-warning">set the price before billing</span><?php endif; ?>
               </div>
@@ -182,6 +183,9 @@ $openTasks = array_filter($activities, fn($a) => $a['type'] === 'task' && $a['do
                   <form method="post" action="<?= url('/subscriptions/' . (int)$sub['id']) ?>"><?= csrf_field() ?>
                     <label class="form-label small">Price</label>
                     <div class="input-group input-group-sm mb-2"><span class="input-group-text">$</span><input type="number" step="0.01" min="0" class="form-control" name="unit_price" value="<?= e(number_format((float)$sub['unit_price'], 2, '.', '')) ?>"></div>
+                    <label class="form-label small">Discount</label>
+                    <div class="input-group input-group-sm mb-2"><input type="number" step="0.01" min="0" max="<?= is_admin() ? '100' : e(Package::pctText($sub['discount_pct'])) ?>" class="form-control" name="discount_pct" value="<?= e(Package::pctText($sub['discount_pct'])) ?>"><span class="input-group-text">%</span></div>
+                    <?php if (!is_admin()): ?><div class="form-hint small mt-n1 mb-2">You can lower it; only an administrator can raise it.</div><?php endif; ?>
                     <label class="form-label small">Next invoice date</label>
                     <input type="date" class="form-control form-control-sm mb-2" name="next_invoice_date" value="<?= e($sub['next_invoice_date']) ?>">
                     <button class="btn btn-sm btn-primary w-100">Save</button>

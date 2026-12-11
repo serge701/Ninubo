@@ -59,6 +59,7 @@ $canPay = in_array($inv['status'], ['sent', 'partial'], true);
         <dl class="row mb-0 small crm-dl">
           <dt class="col-5">Client</dt><dd class="col-7"><a href="<?= url('/clients/' . (int)$inv['client_id']) ?>"><?= e(Client::displayName($inv)) ?></a></dd>
           <dt class="col-5">Total</dt><dd class="col-7"><?= e(money($inv['total'])) ?></dd>
+          <?php if ((float)$inv['discount_total'] > 0): ?><dt class="col-5">Discount given</dt><dd class="col-7 text-green">− <?= e(money($inv['discount_total'])) ?></dd><?php endif; ?>
           <dt class="col-5">Paid</dt><dd class="col-7"><?= e(money($inv['amount_paid'])) ?></dd>
           <dt class="col-5">Issue date</dt><dd class="col-7"><?= e(fmt_date($inv['issue_date'])) ?></dd>
           <dt class="col-5">Due date</dt><dd class="col-7"><?= e(fmt_date($inv['due_date'])) ?></dd>

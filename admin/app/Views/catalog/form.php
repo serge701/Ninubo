@@ -5,8 +5,10 @@ use Crm\Models\Package;
 $isNew = $package === null;
 $p = $package ?? ['name' => '', 'category' => 'website', 'description' => '', 'price' => '0.00', 'price_type' => 'fixed',
     'price_max' => null, 'internal_cost' => null, 'billing' => 'one_time', 'tax_type' => 'data_processing',
-    'brief_profile' => null, 'is_active' => 1, 'sort_order' => 0];
+    'brief_profile' => null, 'is_active' => 1, 'sort_order' => 0, 'discount_pct' => '0', 'discount_label' => '', 'discount_until' => null];
 $v = fn(string $k) => old($k, $p[$k] ?? '');
+$discountPct = (string)$v('discount_pct');
+$discountPct = is_numeric($discountPct) ? Package::pctText($discountPct) : $discountPct;
 
 $profiles = ['' => 'No brief (not a website build)'];
 foreach (ninubo_brief_profiles() as $key => $label) {
@@ -29,6 +31,12 @@ foreach (ninubo_brief_profiles() as $key => $label) {
           <?= form_field('price_type', 'Pricing', $v('price_type'), ['type' => 'select', 'col' => 'col-md-4', 'options' => Package::PRICE_TYPES]) ?>
           <?= form_field('price', 'Price (or starting price)', $v('price'), ['type' => 'number', 'step' => '0.01', 'col' => 'col-md-4', 'prefix' => '$', 'required' => true]) ?>
           <?= form_field('price_max', 'Maximum price', (string)$v('price_max'), ['type' => 'number', 'step' => '0.01', 'col' => 'col-md-4', 'prefix' => '$', 'hint' => 'Only for price ranges, e.g. $200 – $400.']) ?>
+          <div class="col-12"><div class="hr-text my-2">Discount</div></div>
+          <?= form_field('discount_pct', 'Discount', $discountPct, ['type' => 'number', 'step' => '0.01', 'col' => 'col-md-3', 'suffix' => '%', 'attrs' => ' min="0" max="100"', 'hint' => '0 = no discount.']) ?>
+          <?= form_field('discount_label', 'Promo name (optional)', (string)$v('discount_label'), ['col' => 'col-md-5', 'attrs' => ' maxlength="60"', 'placeholder' => 'e.g. Holiday promo', 'hint' => 'Printed on the invoice next to the discount.']) ?>
+          <?= form_field('discount_until', 'Valid until (optional)', (string)$v('discount_until'), ['type' => 'date', 'col' => 'col-md-4', 'hint' => 'Last day it applies to new invoices. Blank = no end.']) ?>
+          <div class="col-12 form-hint mt-0">Applied to every invoice line for this item (sales can lower or remove it on an invoice; only administrators can give more). On a monthly or yearly service the discount stays for every period billed.</div>
+          <div class="col-12"><div class="hr-text my-2">Billing &amp; tax</div></div>
           <?= form_field('billing', 'Billing', $v('billing'), ['type' => 'select', 'col' => 'col-md-4', 'options' => Package::BILLING]) ?>
           <?= form_field('internal_cost', 'Production cost (internal)', (string)$v('internal_cost'), ['type' => 'number', 'step' => '0.01', 'col' => 'col-md-4', 'prefix' => '$', 'hint' => 'Partner price paid for production. Admin-only; used to show the margin.']) ?>
           <?= form_field('sort_order', 'Sort order', $v('sort_order'), ['type' => 'number', 'col' => 'col-md-4', 'hint' => 'Lower numbers show first.']) ?>

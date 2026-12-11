@@ -96,7 +96,7 @@ final class InvoiceController extends Controller
     public function update(string $id): void
     {
         $inv = $this->draftOr404($id);
-        [$header, $items, $errors] = $this->formInput();
+        [$header, $items, $errors] = $this->formInput(Invoice::previousDiscounts((int)$inv['id']));
         if ($errors) {
             $this->backToForm('/invoices/' . $inv['id'] . '/edit', $errors);
         }
@@ -236,10 +236,13 @@ final class InvoiceController extends Controller
         return $inv;
     }
 
-    /** @return array{0: array, 1: array, 2: array} header, items, errors */
-    private function formInput(): array
+    /**
+     * @param array<string, float> $previousDiscounts discounts already on the draft being edited
+     * @return array{0: array, 1: array, 2: array} header, items, errors
+     */
+    private function formInput(array $previousDiscounts = []): array
     {
-        $parsed = Invoice::itemsFromInput(is_array($_POST['items'] ?? null) ? $_POST['items'] : []);
+        $parsed = Invoice::itemsFromInput(is_array($_POST['items'] ?? null) ? $_POST['items'] : [], is_admin(), $previousDiscounts);
         $errors = $parsed['errors'];
 
         $issue = (string)$this->input('issue_date');
